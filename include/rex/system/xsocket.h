@@ -12,6 +12,10 @@
 
 #include <cstring>
 #include <queue>
+#include <functional>
+#include <memory>
+
+namespace rex::network { class AsyncUdpReceiver; }
 
 #include <rex/math.h>
 #include <rex/system/xobject.h>
@@ -115,6 +119,12 @@ class XSocket : public XObject {
                uint32_t* from_len);
   int SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_IN* to, uint32_t to_len);
 
+#if !REX_PLATFORM_WIN32
+  using ReceiveCompletion = std::function<void(int, size_t, const uint8_t*, const N_XSOCKADDR_IN&)>;
+  bool ReceiveAsync(size_t capacity, uint32_t flags, ReceiveCompletion completion);
+  void CancelReceives();
+#endif
+
   struct packet {
     // These values are in network byte order.
     rex::be<uint16_t> src_port;
@@ -130,6 +140,10 @@ class XSocket : public XObject {
  private:
   XSocket(KernelState* kernel_state, uint64_t native_handle);
   uint64_t native_handle_ = -1;
+#if !REX_PLATFORM_WIN32
+  std::mutex receive_mutex_;
+  std::unique_ptr<rex::network::AsyncUdpReceiver> async_receive_;
+#endif
 
   AddressFamily af_;    // Address family
   Type type_;           // Type (DGRAM/Stream/etc)

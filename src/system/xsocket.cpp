@@ -18,6 +18,9 @@
 // #include <rex/system/xnet.h>
 
 #include <rex/net/socket.h>
+#if !REX_PLATFORM_WIN32
+#include <rex/network/async_udp.h>
+#endif
 
 // Standard socket types used by Xbox API emulation
 #if REX_PLATFORM_WIN32
@@ -69,7 +72,13 @@ X_STATUS XSocket::Initialize(AddressFamily af, Type type, Protocol proto) {
 }
 
 X_STATUS XSocket::Close() {
+#if !REX_PLATFORM_WIN32
+  std::lock_guard lock(receive_mutex_);
+  async_receive_.reset();
+#endif
+  if (native_handle_ == uint64_t(-1)) return X_STATUS_SUCCESS;
   int ret = rex::net::socket_close(native_handle_);
+  native_handle_ = uint64_t(-1);
   if (ret != 0) {
     return X_STATUS_UNSUCCESSFUL;
   }
@@ -194,18 +203,18 @@ int XSocket::RecvFrom(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADD
   }
   */
 
-  sockaddr_in nfrom;
+  sockaddr_in nfrom{};
   socklen_t nfromlen = sizeof(sockaddr_in);
   int ret = recvfrom(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
                      (sockaddr*)&nfrom, &nfromlen);
-  if (from) {
+  if (ret >= 0 && from) {
     from->sin_family = nfrom.sin_family;
     from->sin_addr = ntohl(nfrom.sin_addr.s_addr);  // BE <- BE
-    from->sin_port = nfrom.sin_port;
+    from->sin_port = ntohs(nfrom.sin_port);
     std::memset(from->x_sin_zero, 0, sizeof(from->x_sin_zero));
   }
 
-  if (from_len) {
+  if (ret >= 0 && from_len) {
     *from_len = nfromlen;
   }
 
@@ -229,16 +238,38 @@ int XSocket::SendTo(uint8_t* buf, uint32_t buf_len, uint32_t flags, N_XSOCKADDR_
   }
   */
 
-  sockaddr_in nto;
+  sockaddr_in nto{};
   if (to) {
-    nto.sin_addr.s_addr = to->sin_addr;
+    // N_XSOCKADDR_IN stores network fields in rex::be wrappers. Reading
+    // them yields host values; the OS sockaddr needs network byte order.
+    nto.sin_addr.s_addr = htonl(static_cast<uint32_t>(to->sin_addr));
     nto.sin_family = to->sin_family;
-    nto.sin_port = to->sin_port;
+    nto.sin_port = htons(static_cast<uint16_t>(to->sin_port));
   }
 
   return sendto(native_handle_, reinterpret_cast<char*>(buf), buf_len, flags,
                 to ? (sockaddr*)&nto : nullptr, to_len);
 }
+
+#if !REX_PLATFORM_WIN32
+bool XSocket::ReceiveAsync(size_t capacity, uint32_t flags, ReceiveCompletion completion) {
+  std::lock_guard lock(receive_mutex_);
+  if (native_handle_ == uint64_t(-1)) return false;
+  if (!async_receive_) async_receive_ = std::make_unique<rex::network::AsyncUdpReceiver>(int(native_handle_));
+  return async_receive_->Submit(capacity, int(flags),
+      [completion = std::move(completion)](int error, size_t size, const uint8_t* data, const sockaddr_in& source) {
+        N_XSOCKADDR_IN address{};
+        address.sin_family = source.sin_family;
+        address.sin_addr = ntohl(source.sin_addr.s_addr);
+        address.sin_port = ntohs(source.sin_port);
+        completion(error, size, data, address);
+      });
+}
+void XSocket::CancelReceives() {
+  std::lock_guard lock(receive_mutex_);
+  if (async_receive_) async_receive_->Cancel();
+}
+#endif
 
 bool XSocket::QueuePacket(uint32_t src_ip, uint16_t src_port, const uint8_t* buf, size_t len) {
   packet* pkt = reinterpret_cast<packet*>(new uint8_t[sizeof(packet) + len]);

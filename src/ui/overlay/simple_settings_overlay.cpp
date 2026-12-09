@@ -38,8 +38,8 @@ namespace {
 
 #if REX_PLATFORM_ANDROID
 constexpr std::array<int32_t, 1> kResolutionScales = {1};
-constexpr std::array<const char*, 2> kAndroidQualityProfileLabels = {
-    "RG406V / Performance", "High-End / Quality"};
+constexpr std::array<const char*, 3> kAndroidQualityProfileLabels = {
+    "RG406V / Performance", "High-End / Quality", "Balanced / 360p"};
 #else
 constexpr std::array<int32_t, 3> kResolutionScales = {1, 2, 3};
 constexpr std::array<const char*, 3> kResolutionLabels = {"720p (1x)", "1440p (2x)",
@@ -1404,11 +1404,9 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.kind = RowSpec::kEnum;
         row.label = "Android Device Profile";
         row.desc =
-            "RG406V / Performance keeps the verified 288-line low-power "
-            "renderer. High-End / Quality currently tests the same verified "
-            "scene feature set at a 720-line target so black-screen reports can "
-            "be isolated from optional scene features. Requires Apply "
-            "& Restart.";
+            "Performance uses simplified materials at 288 lines. Quality uses "
+            "regular materials at 720 lines. Balanced keeps regular materials "
+            "at 360 lines for slower GPUs. Menus stay sharp. Apply & Restart.";
         for (const char* label : kAndroidQualityProfileLabels) {
           row.options.push_back(label);
         }
@@ -1425,9 +1423,9 @@ void SimpleSettingsDialog::BuildRows(std::vector<RowSpec>& rows, int category) {
         row.desc =
             "The internal 3D resolution selected by the staged Android device "
             "profile. Menus and the HUD remain at the full output resolution.";
-        const bool high_end = std::clamp(android_quality_profile_index_, 0, 1) == 1;
-        const uint32_t width_cap = high_end ? 1280u : 512u;
-        const uint32_t height_cap = high_end ? 720u : 288u;
+        const int profile = std::clamp(android_quality_profile_index_, 0, 2);
+        const uint32_t width_cap = profile == 1 ? 1280u : profile == 2 ? 640u : 512u;
+        const uint32_t height_cap = profile == 1 ? 720u : profile == 2 ? 360u : 288u;
         double aspect = 16.0 / 9.0;
         if (aspect_ratio_index_ == 1) {
           aspect = 4.0 / 3.0;

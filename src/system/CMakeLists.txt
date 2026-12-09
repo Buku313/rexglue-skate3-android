@@ -13,6 +13,7 @@ set(REXSYSTEM_SOURCES
     xiocompletion.cpp
     xnotifylistener.cpp
     xenumerator.cpp
+    xsession.cpp
     xsocket.cpp
     xsymboliclink.cpp
     xobject.cpp

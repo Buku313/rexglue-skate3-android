@@ -12,8 +12,10 @@
 #include <rex/kernel/xam/apps/xgi_app.h>
 
 #include <atomic>
+#include <rex/system/xsession.h>
 
 #include <rex/cvar.h>
+#include <rex/network/online_trace.h>
 #include <rex/input/input.h>
 #include <rex/kernel/guest_presence.h>
 #include <rex/kernel/xam/input_injection.h>
@@ -34,8 +36,22 @@ XgiApp::XgiApp(KernelState* kernel_state) : App(kernel_state, 0xFB) {}
 
 X_HRESULT XgiApp::DispatchMessageSync(uint32_t message, uint32_t buffer_ptr,
                                       uint32_t buffer_length) {
+  rex::network::TraceOnlineCall("XgiApp::DispatchMessageSync", message);
   // NOTE: buffer_length may be zero or valid.
   auto buffer = memory_->TranslateVirtual(buffer_ptr);
+  switch (message) {
+    case 0xB0010: case 0xB0011: case 0xB0012: case 0xB0013:
+    case 0xB0014: case 0xB0015: case 0xB0018: case 0xB001D: {
+      const uint32_t expected = message==0xB0010 ? 28 : message==0xB001D ? 24 : (message==0xB0012 || message==0xB0013) ? 20 : 16;
+      if (!buffer_ptr || (buffer_length && buffer_length<expected)) return 87;
+      auto native=memory::load_and_swap<uint32_t>(buffer);
+      if (!native) return 6;
+      auto session=XObject::GetNativeObject<XSession>(kernel_state_,memory_->TranslateVirtual(native));
+      if (!session || session->type()!=XObject::Type::Session) return 6;
+      return session->Dispatch(message,buffer);
+    }
+    default: break;
+  }
   switch (message) {
     case 0x000B0006: {
       assert_true(!buffer_length || buffer_length == 24);
